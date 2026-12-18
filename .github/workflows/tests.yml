@@ -16,6 +16,8 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
+permissions: {}
+
 jobs:
   # detect whether any code changes are included in this PR
   changes:
@@ -31,6 +33,8 @@ jobs:
     steps:
       - name: Checkout Source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
         # dorny/paths-filter needs git clone for non-PR events
         # https://github.com/dorny/paths-filter#supported-workflows
         if: github.event_name != 'pull_request'
@@ -52,6 +56,9 @@ jobs:
     # only run test suite if there are code changes
     needs: changes
     if: github.event_name == 'schedule' || needs.changes.outputs.code == 'true'
+    permissions:
+      # necessary for actions/checkout to read the repository
+      contents: read
 
     defaults:
       run:
@@ -110,6 +117,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Hash + Timestamp
         run: echo "HASH=${{ runner.os }}-${{ runner.arch }}-Py${{ matrix.python-version }}-$(date -u "+%Y%m")" >> $GITHUB_ENV
@@ -175,6 +183,9 @@ jobs:
     # only run integration tests if there are code changes
     needs: changes
     if: github.event_name == 'schedule' || needs.changes.outputs.code == 'true'
+    permissions:
+      # necessary for actions/checkout to read the repository
+      contents: read
 
     defaults:
       run:
@@ -190,6 +201,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Hash + Timestamp
         run: echo "HASH=${{ runner.os }}-${{ runner.arch }}-Py3.11-$(date -u "+%Y%m")" >> $GITHUB_ENV
@@ -248,6 +260,9 @@ jobs:
     if: '!cancelled()'
 
     runs-on: ubuntu-latest
+    permissions:
+      # necessary for actions/checkout to read the repository
+      contents: read
     steps:
       - name: Determine Success
         uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
@@ -259,6 +274,8 @@ jobs:
 
       - name: Checkout Source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
         # source code is needed to report failures
         if: always() && github.event_name != 'pull_request' && steps.alls-green.outputs.result == 'failure'
 
@@ -294,6 +311,9 @@ jobs:
           - runner: ubuntu-latest
             subdir: noarch
     runs-on: ${{ matrix.runner }}
+    permissions:
+      # necessary for actions/checkout to read the repository
+      contents: read
     steps:
       # Clean checkout of specific git ref needed for package metadata version
       # which needs env vars GIT_DESCRIBE_TAG and GIT_BUILD_STR:
@@ -303,6 +323,7 @@ jobs:
           ref: ${{ github.ref }}
           clean: true
           fetch-depth: 0
+          persist-credentials: false
 
       # Explicitly use Python 3.11 since each of the OSes has a different default Python
       - name: Setup Python
@@ -312,6 +333,9 @@ jobs:
 
       - name: Detect Label
         shell: python
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
         run: |
           import re
           from pathlib import Path
@@ -322,14 +346,14 @@ jobs:
           # e.g., `main` branch commits
           envs = {"ANACONDA_ORG_LABEL": "dev"}
 
-          if "${{ github.ref_name }}".startswith("feature/"):
+          if environ["REF_NAME"].startswith("feature/"):
               # feature branch commits are uploaded to a custom label
-              envs["ANACONDA_ORG_LABEL"] = "${{ github.ref_name }}"
-          elif re.match(r"\d+(\.\d+)+\.x", "${{ github.ref_name }}"):
+              envs["ANACONDA_ORG_LABEL"] = environ["REF_NAME"]
+          elif re.match(r"\d+(\.\d+)+\.x", environ["REF_NAME"]):
               # release branch commits are added to the rc label
               # see https://github.com/conda/infrastructure/issues/760
-              _, name = "${{ github.repository }}".split("/")
-              envs["ANACONDA_ORG_LABEL"] = f"rc-{name}-${{ github.ref_name }}"
+              _, name = environ["REPOSITORY"].split("/")
+              envs["ANACONDA_ORG_LABEL"] = f"rc-{name}-{environ['REF_NAME']}"
 
               # if no releases have occurred on this branch yet then `git describe --tag`
               # will misleadingly produce a version number relative to the last release
@@ -338,7 +362,7 @@ jobs:
 
               # override the version if `git describe --tag` does not start with the branch version
               last_release = check_output(["git", "describe", "--tag"], text=True).strip()
-              prefix = "${{ github.ref_name }}"[:-1]  # without x suffix
+              prefix = environ["REF_NAME"][:-1]  # without x suffix
               if not last_release.startswith(prefix):
                   envs["VERSION_OVERRIDE"] = f"{prefix}0"
 
